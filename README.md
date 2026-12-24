@@ -30,11 +30,7 @@ The buggy mode re-read the schedule before every step and re-sent the full raw c
 
 ![Buggy run timeline: repeated schedule reads, growing chat spans](screenshots/clean/04-buggy-timeline-1.png)
 
-## The harder bug: traces that silently never arrived
-
-The first runs returned HTTP 200 from Sentry ingest and showed nothing in the dashboard. Root cause, found with an independent AI code review and verified against the SDK source: my custom transport left `parsed_dsn` unset. The SDK reads the public key from `transport.parsed_dsn` to build the DSC trace header; without it, Relay accepts the POST, then silently drops the spans during async processing. HTTP 200 from an ingest endpoint means "received", not "accepted". Setting `self.parsed_dsn` on the transport fixed delivery immediately.
-
-That lesson generalizes: observability pipelines fail silently by default. Verify end to end, in the dashboard, not at the HTTP status code.
+![Fixed run transcript: flat token spans, same answer](screenshots/clean/03-fixed-transcript-1.png)
 
 ## Architecture
 
@@ -61,6 +57,10 @@ The comparison above uses a deterministic mock planner so runs are reproducible 
 
 To prove the same instrumentation works on a real model, `real_llm_agent.py` runs the identical loop against GPT-6 Luna: 2 chat calls, 5 tool calls, 1 injected error, provider-reported usage of 679 input / 437 output / 1,116 total tokens. Local span proof is in `traces-real-llm.jsonl`.
 
+## The harder bug: traces that silently never arrived
+
+First runs returned HTTP 200 from Sentry ingest and showed nothing. Cause: my custom transport left `parsed_dsn` unset, so span envelopes lacked the public key in the DSC header and were dropped downstream of the 200. HTTP 200 means received, not accepted. Setting `self.parsed_dsn` fixed delivery. Lesson: verify observability end to end in the dashboard, not at the status code.
+
 ## Run it
 
 No Sentry account needed:
@@ -84,13 +84,16 @@ Then open Sentry → Dashboards → AI Agents. Never commit a DSN.
 
 `test_agent.py` covers trace shape for both modes, the failed-tool error span and retry, and the fixed mode using fewer tokens than buggy. All passing.
 
-## Skills demonstrated
+## Tech stack
 
-- Agent observability: Sentry Agent Tracing, manual `gen_ai` spans, conversation tracing
-- Agent-loop debugging: redundant tool calls, context bloat, token-cost analysis
-- Fault injection and error-path verification in traces
-- SDK internals debugging: transport contract, DSC headers, silent ingest drops
-- Honest measurement: estimates labelled, mock vs real usage separated, no inflated claims
+Python, `sentry-sdk==3.1.0` (manual `gen_ai` spans), `requests`. No framework; the loop is hand-written so every span is explicit.
+
+## Engineering decisions and limitations
+
+- Deterministic mock for the buggy-vs-fixed comparison: reproducible and free, but token counts are ~4-chars/token estimates, not provider usage. The real-LLM run separates that out with reported usage.
+- Fault injection (`fetch_deadlines` timeout + retry) is deliberate and disclosed, not an organic failure.
+- Wall times include artificial sleep latency; they show trace shape, not model latency.
+- Small scope by design: four tools, one question. The transferable part is the instrumentation and debugging method, not the planner.
 
 ## Files
 
