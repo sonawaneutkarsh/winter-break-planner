@@ -18,8 +18,26 @@ Two modes, same answer, different cost:
 - `fixed` — reads the schedule once, sends a short summary after that.
 
 Local result (Dec 23, 2026, after Neon review honesty fixes): buggy =
-9 tool calls, 1,926 tokens; fixed = 5 tool calls, 990 tokens.
-49% fewer tokens, same answer. Verified in Sentry AI Agents dashboard.
+9 tool calls, 1,926 tokens (est.); fixed = 5 tool calls, 990 tokens
+(est.). 49% fewer tokens, same answer. Verified in Sentry AI Agents
+dashboard: conversation `planner-buggy-1798072326` and
+`planner-fixed-1798072327`. Dashboard Tokens Used 2,946 = 1,926 +
+990 + 30 (two early 15-token test traces).
+
+Disclosures: the planner is a deterministic mock, token counts in the
+comparison are ~4-chars/token estimates, wall times are mostly
+artificial `time.sleep` latency (planner 20ms/call, tools 10-50ms),
+and `fetch_deadlines` failing once is deliberate fault injection.
+
+## One real LLM trace
+
+`real_llm_agent.py` runs the same planner shape against GPT-6 Luna
+via Penn State AI Studio API (key via Secure Vault surrogate, never
+in code/env). Real provider usage: 679 in / 437 out / 1,116 total,
+2 chat calls, 5 tool calls, 1 injected error, 5.9s wall,
+conversation `planner-real-llm-1798089591`, local proof in
+`traces-real-llm.jsonl`. DSN run to Sentry pending (parent supplies
+DSN from Client Keys); same code sends there when `SENTRY_DSN` set.
 
 ## Run it (no Sentry account needed)
 
@@ -49,22 +67,33 @@ your machine.
    Never commit the DSN.
 4. In Sentry, open **Dashboards → AI Agents** (Overview / Models /
    Tools), then the two traces / Conversations:
-   `planner-buggy-demo` and `planner-fixed-demo`.
+   `planner-buggy-1798072326` and `planner-fixed-1798072327`
+   (ids are `planner-<mode>-<timestamp>`, so yours will differ).
 
-## Screenshots to capture for the DEV post
+## Traces and Screenshots
 
-1. AI Agents overview showing both runs / token totals.
-2. The buggy trace waterfall: 5 `read_schedule` spans and growing
-   `chat` spans (349 → 682 tokens).
-3. The fixed trace waterfall: 1 `read_schedule`, flat `chat` spans
-   (~84–117 tokens).
-4. The failed `fetch_deadlines` span (error status, `TimeoutError`)
-   next to its successful retry.
-5. Optional: Conversations view with the two conversation ids.
+Captured Dec 23, 2026 in `screenshots/` (clean crops in
+`screenshots/clean/`):
+
+1. `01-ai-agents-overview` — Tokens Used 2,946 (1,926 + 990 + 30 test).
+2. `04-buggy-timeline` — buggy waterfall, chat spans growing
+   184, 325, 411, 488, 518 tokens (est.), 5x `read_schedule`.
+3. `02-buggy-transcript` / `03-fixed-transcript` — conversations
+   `planner-buggy-1798072326` / `planner-fixed-1798072327`; fixed
+   chat spans nearly flat: 178, 184, 203, 211, 214 tokens (est.).
+4. Failed `fetch_deadlines` span (error, `TimeoutError`, injected)
+   next to its successful retry, visible in both transcripts.
+
+Demo: `demo.gif` is rendered frames of the real terminal output of
+`agent.py --mode both`, labelled as such in the gif, not a screen
+recording. `demo-final-frame.png` is its last frame.
 
 ## Files
 
-- `agent.py` — the agent + Sentry instrumentation (manual `gen_ai` spans)
+- `agent.py` — mock planner + Sentry instrumentation (manual `gen_ai` spans)
+- `real_llm_agent.py` — same shape, real GPT-6 Luna call, real usage
+- `traces-real-llm.jsonl` — local span proof of the real LLM run
+- `demo.gif` — rendered frames of real terminal output (labelled)
 - `test_agent.py` — smoke tests (trace shape, error span, token fix)
 - `dev-post-draft.md` — DEV submission draft, **not posted**
 - `traces.jsonl` — local span mirror from the last run

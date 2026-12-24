@@ -1,7 +1,7 @@
 ---
 title: My planner agent read the same schedule five times. Sentry traces showed the token bill.
 published: false
-tags: devchallenge, sentrychallenge
+tags: devchallenge, sentrychallenge, ai, python
 ---
 
 *This is a submission for the [Sentry Agent Tracing Challenge](https://dev.to/challenges/sentry-2026-12-02).*
@@ -19,8 +19,15 @@ your deadlines, and it works through four tools before answering:
 The planner itself is a deterministic local mock (`mock-planner-1`). No
 paid API, no network, same result every run. I built it that way on
 purpose: I wanted to debug the agent loop and its cost, not fight a
-model. Token counts are estimates from the text sent to the planner
-(~4 chars/token), and I say so wherever I use them.
+model. Token counts in the buggy-vs-fixed comparison are estimates
+from the text sent to the mock planner (~4 chars/token), not
+provider-reported usage, and I say so wherever I use them. Wall
+times are mostly artificial `time.sleep` latency I put in the mock
+planner (20ms per call) and tools (10-50ms), so treat them as trace
+shape, not model latency. One more disclosure: the broken tool call
+below is fault injection. `fetch_deadlines` is rigged to time out on
+its first attempt and succeed on retry, on purpose, so the trace
+shows an error span next to its retry.
 
 Full disclosure: I built this with AI assistance, which the challenge
 rules allow. The bug below is real in the code I shipped, and the
@@ -41,7 +48,9 @@ numbers are from actual local runs.
 
 Python SDK (`sentry-sdk` 3.1.0), manual instrumentation following
 Sentry's GenAI span conventions, because a hand-written loop has no
-framework integration to auto-instrument. One run is one trace:
+framework integration to auto-instrument. One run is one trace.
+This is the FIXED run's span tree; the buggy run has four extra
+`read_schedule` spans interleaved before steps 2-5:
 
 ```text
 invoke_agent Winter Break Planner        gen_ai.invoke_agent
@@ -72,6 +81,20 @@ The DSN comes from the environment. With no DSN set, a local capture
 transport writes the exact envelopes the SDK would have sent to a
 JSONL file, so the demo runs offline.
 
+## One real LLM trace, same instrumentation
+
+The mock comparison is reproducible, but a mock is a mock. So I also
+ran the same planner shape against a real model: GPT-6 Luna through
+my university's AI Studio API (`real_llm_agent.py` in the repo).
+Two real chat calls, five tool calls, the same injected
+`fetch_deadlines` timeout and retry. This time the token counts are
+real provider-reported usage, not estimates: 679 in, 437 out, 1,116
+total, 5.9s wall, conversation `planner-real-llm-1798089591`. The
+chat spans carry the real response model (`gpt-6-luna-2026-09-22`)
+and real usage; nothing in the instrumentation changed except the
+planner. That is the point: the trace shape that caught the mock's
+waste is the same shape a real model produces.
+
 ## What the Traces Showed
 
 ### 1. How the agent performs
@@ -100,8 +123,9 @@ chat spans grow call by call: 184, 325, 411, 488, 518 tokens. Input
 tokens were 1,870 of the 1,926 total. The agent wasn't thinking more.
 It was re-reading its own notes at full price, every step.
 
-There was also a broken tool call: `fetch_deadlines` times out on the
-first attempt. In the trace it's an error-status span with
+There was also the injected broken tool call: `fetch_deadlines`
+is rigged to time out on the first attempt (fault injection, see
+disclosure above). In the trace it's an error-status span with
 `error.type=TimeoutError`, right before the successful retry. The
 retry worked, but the failure is recorded instead of swallowed.
 
@@ -114,18 +138,22 @@ Tool calls drop from 9 to 5. The answer did not change by one word.
 
 ## Traces and Screenshots
 
-<!-- TODO (Utkarsh): required. Insert, from your Sentry project:
-     1. AI Agents overview with both runs
-     2. Buggy trace waterfall (5x read_schedule, growing chat spans)
-     3. Fixed trace waterfall (1x read_schedule, flat chat spans)
-     4. Failed fetch_deadlines span + retry -->
+Conversation ids in my Sentry project (`winter-break-planner`):
+buggy `planner-buggy-1798072326`, fixed `planner-fixed-1798072327`,
+plus two early 15-token test traces. That is why the overview below
+shows Tokens Used 2,946: 1,926 buggy + 990 fixed + 30 test. The
+comparison in this post uses only the buggy and fixed runs.
+
 
 ### 4. The traces that silently never arrived
 
 My first runs returned HTTP 200 from Sentry ingest and showed nothing
 in the dashboard. The cause was my own custom transport: it left
-`parsed_dsn` unset, so span envelopes went out without the public key
-in their trace header, and Sentry dropped them downstream of the 200.
+`parsed_dsn` unset. The SDK reads the public key from
+`transport.parsed_dsn` to build the DSC trace header on span
+envelopes; the default transport sets it, my custom one did not, so
+envelopes went out without the public key in that header and Sentry
+dropped them downstream of the 200.
 HTTP 200 from ingest means received, not accepted. Setting
 `self.parsed_dsn` on the transport fixed it, and the full buggy and
 fixed traces appeared within a minute.
