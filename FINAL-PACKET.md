@@ -53,7 +53,7 @@ Deadline: Dec 27, 2026, 11:59 PM PST. Tags: devchallenge, sentrychallenge, ai, p
 
 ---
 title: My planner agent read the same schedule five times. Sentry traces showed the token bill.
-published: false
+published: true
 tags: devchallenge, sentrychallenge, ai, python
 ---
 
@@ -94,7 +94,7 @@ answer. Buggy: 9 tool calls, 1,926 tokens. Fixed: 5 tool calls,
 
 ## Code
 
-REPO_URL_PENDING_APPROVAL
+https://github.com/sonawaneutkarsh/winter-break-planner
 
 Run it offline, no Sentry account needed:
 

@@ -1,6 +1,6 @@
 ---
 title: My planner agent read the same schedule five times. Sentry traces showed the token bill.
-published: false
+published: true
 tags: devchallenge, sentrychallenge, ai, python
 ---
 
